@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tetris: Gravity Flip</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: #0d0d1a;
+    color: #ccc;
+    font-family: 'Courier New', Courier, monospace;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+  }
+
+  #container {
+    display: flex;
+    gap: 24px;
+    align-items: flex-start;
+    padding: 20px;
+  }
+
+  #game-canvas {
+    border: 2px solid #2a2a3a;
+    display: block;
+    transition: box-shadow 0.4s;
+  }
+  #game-canvas.flash-down { box-shadow: 0 0 30px #0ff; }
+  #game-canvas.flash-up   { box-shadow: 0 0 30px #f80; }
+
+  #sidebar {
+    width: 148px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .card {
+    background: #111122;
+    border: 1px solid #2a2a3a;
+    border-radius: 6px;
+    padding: 10px 12px;
+  }
+
+  .card-label {
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: #444;
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+
+  .card-value {
+    font-size: 24px;
+    font-weight: bold;
+    color: #fff;
+  }
+
+  #gravity-card { text-align: center; }
+  #gravity-arrow { font-size: 30px; line-height: 1.1; }
+  #gravity-label { font-size: 12px; letter-spacing: 2px; margin-top: 2px; }
+
+  #flip-info {
+    font-size: 10px;
+    color: #555;
+    margin-top: 7px;
+  }
+  #flip-bar-bg {
+    height: 4px;
+    background: #1e1e2e;
+    border-radius: 2px;
+    margin-top: 4px;
+    overflow: hidden;
+  }
+  #flip-bar { height: 100%; border-radius: 2px; width: 0%; transition: width 0.1s; }
+
+  #next-canvas { display: block; }
+
+  .ctrl-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 3px;
+  }
+  .key {
+    background: #1a1a2a;
+    border: 1px solid #333;
+    border-radius: 3px;
+    padding: 1px 5px;
+    font-size: 10px;
+    color: #888;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .ctrl-desc { font-size: 10px; color: #555; }
+
+  #twist-card {
+    border-color: #2a1a00;
+    background: #110e00;
+  }
+  #twist-card .card-label { color: #554400; }
+  #twist-card p {
+    font-size: 10px;
+    color: #665500;
+    line-height: 1.5;
+    margin-top: 2px;
+  }
+  #twist-card strong { color: #aa8800; }
+</style>
+</head>
+<body>
+<div id="container">
+  <canvas id="game-canvas" width="300" height="600"></canvas>
+
+  <div id="sidebar">
+    <!-- Gravity indicator -->
+    <div class="card" id="gravity-card">
+      <div class="card-label">Gravity</div>
+      <div id="gravity-arrow">⬇</div>
+      <div id="gravity-label" style="color:#0ff">DOWN</div>
+      <div id="flip-info">Flip in <span id="flip-in">4</span> lines</div>
+      <div id="flip-bar-bg">
+        <div id="flip-bar" style="background:#0ff"></div>
+      </div>
+    </div>
+
+    <!-- Next piece -->
+    <div class="card">
+      <div class="card-label">Next</div>
+      <canvas id="next-canvas" width="124" height="88"></canvas>
+    </div>
+
+    <!-- Stats -->
+    <div class="card">
+      <div class="card-label">Score</div>
+      <div class="card-value" id="score">0</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Level</div>
+      <div class="card-value" id="level">1</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Lines</div>
+      <div class="card-value" id="lines">0</div>
+    </div>
+
+    <!-- Controls -->
+    <div class="card">
+      <div class="card-label">Controls</div>
+      <div class="ctrl-row"><span class="key">← →</span><span class="ctrl-desc">Move</span></div>
+      <div class="ctrl-row"><span class="key">↑</span><span class="ctrl-desc">Rotate</span></div>
+      <div class="ctrl-row"><span class="key">↓</span><span class="ctrl-desc">Soft drop</span></div>
+      <div class="ctrl-row"><span class="key">Space</span><span class="ctrl-desc">Hard drop</span></div>
+      <div class="ctrl-row"><span class="key">P</span><span class="ctrl-desc">Pause</span></div>
+      <div class="ctrl-row"><span class="key">R</span><span class="ctrl-desc">Restart</span></div>
+    </div>
+
+    <!-- Twist explanation -->
+    <div class="card" id="twist-card">
+      <div class="card-label">The Twist</div>
+      <p>Every <strong>4 lines</strong> cleared, <strong>gravity flips</strong> — pieces fall the other way!</p>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+// ── Constants ────────────────────────────────────────────────────────────────
+const W = 10, H = 20, BS = 30;
+const FLIP_EVERY = 4;
+
+const PIECES = [
+  { s: [[1,1,1,1]],               c: '#0ff' }, // I
+  { s: [[1,1],[1,1]],             c: '#ff0' }, // O
+  { s: [[0,1,0],[1,1,1]],         c: '#a0f' }, // T
+  { s: [[0,1,1],[1,1,0]],         c: '#0f0' }, // S
+  { s: [[1,1,0],[0,1,1]],         c: '#f22' }, // Z
+  { s: [[1,0,0],[1,1,1]],         c: '#44f' }, // J
+  { s: [[0,0,1],[1,1,1]],         c: '#f80' }, // L
+];
+
+// ── DOM ──────────────────────────────────────────────────────────────────────
+const canvas = document.getElementById('game-canvas');
+const ctx    = canvas.getContext('2d');
+const nc     = document.getElementById('next-canvas');
+const nctx   = nc.getContext('2d');
+
+// ── State ────────────────────────────────────────────────────────────────────
+let board, cur, next, score, level, lines, gDir, linesLeft;
+let over, paused, lastTs, dropAcc, flipMsg, flipTimer;
+
+// ── Core ─────────────────────────────────────────────────────────────────────
+function init() {
+  board     = Array.from({length: H}, () => new Array(W).fill(0));
+  score     = 0; level = 1; lines = 0;
+  gDir      = 1;          // 1 = down, -1 = up
+  linesLeft = FLIP_EVERY;
+  over      = false; paused = false;
+  dropAcc   = 0; lastTs = 0;
+  flipMsg   = ''; flipTimer = 0;
+  cur       = spawn(mkPiece());
+  next      = mkPiece();
+  syncGravityUI();
+}
+
+function mkPiece() {
+  const p = PIECES[Math.floor(Math.random() * PIECES.length)];
+  return { s: p.s.map(r => [...r]), c: p.c };
+}
+
+function spawn(p) {
+  p.x = Math.floor((W - p.s[0].length) / 2);
+  p.y = gDir === 1 ? 0 : H - p.s.length;
+  return p;
+}
+
+function valid(s, px, py) {
+  for (let r = 0; r < s.length; r++)
+    for (let c = 0; c < s[r].length; c++) {
+      if (!s[r][c]) continue;
+      const x = px + c, y = py + r;
+      if (x < 0 || x >= W || y < 0 || y >= H || board[y][x]) return false;
+    }
+  return true;
+}
+
+function lock() {
+  for (let r = 0; r < cur.s.length; r++)
+    for (let c = 0; c < cur.s[r].length; c++)
+      if (cur.s[r][c]) board[cur.y + r][cur.x + c] = cur.c;
+
+  const n = sweep();
+  addScore(n);
+
+  cur = spawn(next);
+  next = mkPiece();
+  if (!valid(cur.s, cur.x, cur.y)) over = true;
+}
+
+function sweep() {
+  let n = 0;
+  for (let r = H - 1; r >= 0; r--) {
+    if (board[r].every(v => v)) {
+      board.splice(r, 1);
+      board.unshift(new Array(W).fill(0));
+      r++; n++;
+    }
+  }
+  return n;
+}
+
+function addScore(n) {
+  if (!n) return;
+  score += [0, 100, 300, 500, 800][Math.min(n, 4)] * level;
+  lines += n;
+  level = Math.floor(lines / 10) + 1;
+  linesLeft -= n;
+  while (linesLeft <= 0) {
+    linesLeft += FLIP_EVERY;
+    flipGravity();
+  }
+}
+
+function flipGravity() {
+  gDir    *= -1;
+  flipMsg  = gDir === 1 ? '⬇  GRAVITY: DOWN' : '⬆  GRAVITY: UP';
+  flipTimer = 80;
+  syncGravityUI();
+
+  // Brief glow flash on border
+  const cls = gDir === 1 ? 'flash-down' : 'flash-up';
+  canvas.classList.add(cls);
+  setTimeout(() => canvas.classList.remove(cls), 450);
+}
+
+function syncGravityUI() {
+  const arrow = document.getElementById('gravity-arrow');
+  const label = document.getElementById('gravity-label');
+  const bar   = document.getElementById('flip-bar');
+  if (gDir === 1) {
+    arrow.textContent = '⬇';
+    label.textContent = 'DOWN'; label.style.color = '#0ff';
+    bar.style.background = '#0ff';
+  } else {
+    arrow.textContent = '⬆';
+    label.textContent = 'UP'; label.style.color = '#f80';
+    bar.style.background = '#f80';
+  }
+}
+
+// ── Rotation (clockwise, with wall kicks) ────────────────────────────────────
+function rotCW(s) {
+  const rows = s.length, cols = s[0].length;
+  const r = Array.from({length: cols}, () => new Array(rows).fill(0));
+  for (let i = 0; i < rows; i++)
+    for (let j = 0; j < cols; j++)
+      r[j][rows - 1 - i] = s[i][j];
+  return r;
+}
+
+function tryRotate() {
+  const rot = rotCW(cur.s);
+  for (const kick of [0, -1, 1, -2, 2])
+    if (valid(rot, cur.x + kick, cur.y)) { cur.s = rot; cur.x += kick; return; }
+}
+
+// ── Ghost & hard drop ────────────────────────────────────────────────────────
+function ghostY() {
+  let y = cur.y;
+  while (valid(cur.s, cur.x, y + gDir)) y += gDir;
+  return y;
+}
+
+function hardDrop() {
+  const gy = ghostY();
+  score += Math.abs(gy - cur.y) * 2;
+  cur.y = gy;
+  lock();
+  dropAcc = 0;
+}
+
+function dropSpeed() { return Math.max(80, 1000 - (level - 1) * 90); }
+
+// ── Game loop ────────────────────────────────────────────────────────────────
+function loop(ts) {
+  requestAnimationFrame(loop);
+  const dt = lastTs ? Math.min(ts - lastTs, 150) : 0;
+  lastTs = ts;
+
+  if (!over && !paused) {
+    dropAcc += dt;
+    if (dropAcc >= dropSpeed()) {
+      dropAcc -= dropSpeed();
+      if (valid(cur.s, cur.x, cur.y + gDir)) cur.y += gDir;
+      else lock();
+    }
+    if (flipTimer > 0) flipTimer--;
+  }
+  render();
+}
+
+// ── Rendering ────────────────────────────────────────────────────────────────
+function drawBlock(cx, x, y, color, alpha) {
+  cx.globalAlpha = alpha ?? 1;
+  cx.fillStyle = color;
+  cx.fillRect(x * BS + 1, y * BS + 1, BS - 2, BS - 2);
+  // top/left shine
+  cx.fillStyle = 'rgba(255,255,255,0.18)';
+  cx.fillRect(x * BS + 1, y * BS + 1, BS - 2, 5);
+  cx.fillRect(x * BS + 1, y * BS + 1, 5, BS - 2);
+  cx.globalAlpha = 1;
+}
+
+function render() {
+  // Background + grid
+  ctx.fillStyle = '#09090f';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = '#141420';
+  ctx.lineWidth = 1;
+  for (let r = 0; r <= H; r++) {
+    ctx.beginPath(); ctx.moveTo(0, r*BS); ctx.lineTo(W*BS, r*BS); ctx.stroke();
+  }
+  for (let c = 0; c <= W; c++) {
+    ctx.beginPath(); ctx.moveTo(c*BS, 0); ctx.lineTo(c*BS, H*BS); ctx.stroke();
+  }
+
+  // Locked cells
+  for (let r = 0; r < H; r++)
+    for (let c = 0; c < W; c++)
+      if (board[r][c]) drawBlock(ctx, c, r, board[r][c]);
+
+  if (!over) {
+    // Ghost piece
+    const gy = ghostY();
+    for (let r = 0; r < cur.s.length; r++)
+      for (let c = 0; c < cur.s[r].length; c++)
+        if (cur.s[r][c]) drawBlock(ctx, cur.x+c, gy+r, cur.c, 0.13);
+
+    // Active piece
+    for (let r = 0; r < cur.s.length; r++)
+      for (let c = 0; c < cur.s[r].length; c++)
+        if (cur.s[r][c]) drawBlock(ctx, cur.x+c, cur.y+r, cur.c);
+
+    // Animated gravity direction arrows on the right edge
+    const ac = gDir === 1 ? '#0ff' : '#f80';
+    ctx.fillStyle = ac;
+    ctx.globalAlpha = 0.22 + 0.14 * Math.sin(Date.now() / 350);
+    ctx.font = '13px sans-serif';
+    const sym = gDir === 1 ? '▼' : '▲';
+    for (let r = 0; r < H; r += 4)
+      ctx.fillText(sym, W*BS - 17, r*BS + 22);
+    ctx.globalAlpha = 1;
+
+    // Big "GRAVITY FLIP!" message (fades out)
+    if (flipTimer > 0) {
+      const t = flipTimer / 80;
+      ctx.globalAlpha = Math.min(1, t * 3);
+      ctx.fillStyle = gDir === 1 ? '#0ff' : '#f80';
+      ctx.font = 'bold 20px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(flipMsg, W*BS/2, H*BS/2 - 4);
+      ctx.globalAlpha = 1;
+      ctx.textAlign = 'left';
+    }
+  }
+
+  // Game-over overlay
+  if (over) {
+    ctx.fillStyle = 'rgba(5,5,18,0.84)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f44';
+    ctx.font = 'bold 36px monospace';
+    ctx.fillText('GAME OVER', W*BS/2, H*BS/2 - 40);
+    ctx.fillStyle = '#aaa';
+    ctx.font = '16px monospace';
+    ctx.fillText(`Score: ${score}`, W*BS/2, H*BS/2 + 2);
+    ctx.font = '14px monospace';
+    ctx.fillStyle = '#666';
+    ctx.fillText('Press R to restart', W*BS/2, H*BS/2 + 34);
+    ctx.textAlign = 'left';
+  }
+
+  // Paused overlay
+  if (paused && !over) {
+    ctx.fillStyle = 'rgba(5,5,18,0.84)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 32px monospace';
+    ctx.fillText('PAUSED', W*BS/2, H*BS/2 - 14);
+    ctx.fillStyle = '#555';
+    ctx.font = '14px monospace';
+    ctx.fillText('Press P to resume', W*BS/2, H*BS/2 + 22);
+    ctx.textAlign = 'left';
+  }
+
+  // Sidebar DOM updates
+  document.getElementById('score').textContent   = score;
+  document.getElementById('level').textContent   = level;
+  document.getElementById('lines').textContent   = lines;
+  document.getElementById('flip-in').textContent = Math.max(0, linesLeft);
+
+  const pct = Math.max(0, Math.min(100, (FLIP_EVERY - linesLeft) / FLIP_EVERY * 100));
+  document.getElementById('flip-bar').style.width = pct + '%';
+
+  // Next piece preview
+  nctx.fillStyle = '#111122';
+  nctx.fillRect(0, 0, nc.width, nc.height);
+  if (next) {
+    const nb = 20;
+    const ox = Math.floor((nc.width  - next.s[0].length * nb) / 2);
+    const oy = Math.floor((nc.height - next.s.length    * nb) / 2);
+    for (let r = 0; r < next.s.length; r++)
+      for (let c = 0; c < next.s[r].length; c++)
+        if (next.s[r][c]) {
+          nctx.fillStyle = next.c;
+          nctx.fillRect(ox+c*nb+1, oy+r*nb+1, nb-2, nb-2);
+          nctx.fillStyle = 'rgba(255,255,255,0.18)';
+          nctx.fillRect(ox+c*nb+1, oy+r*nb+1, nb-2, 4);
+          nctx.fillRect(ox+c*nb+1, oy+r*nb+1, 4, nb-2);
+        }
+  }
+}
+
+// ── Input ────────────────────────────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+  if (e.key === 'r' || e.key === 'R')           { init(); return; }
+  if (e.key === 'p' || e.key === 'P')           { if (!over) paused = !paused; return; }
+  if (over || paused) return;
+
+  switch (e.key) {
+    case 'ArrowLeft':
+      if (valid(cur.s, cur.x - 1, cur.y)) cur.x--;
+      e.preventDefault(); break;
+    case 'ArrowRight':
+      if (valid(cur.s, cur.x + 1, cur.y)) cur.x++;
+      e.preventDefault(); break;
+    case 'ArrowDown':
+      // Soft drop — always in the gravity direction
+      e.preventDefault();
+      if (valid(cur.s, cur.x, cur.y + gDir)) { cur.y += gDir; score++; dropAcc = 0; }
+      else lock();
+      break;
+    case 'ArrowUp':
+      tryRotate();
+      e.preventDefault(); break;
+    case ' ':
+      hardDrop();
+      e.preventDefault(); break;
+  }
+});
+
+// ── Start ────────────────────────────────────────────────────────────────────
+init();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
